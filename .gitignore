@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.dpapi
+connection.json
+credentials*
+draft*.json
+*.log
