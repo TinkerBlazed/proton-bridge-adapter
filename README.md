@@ -2,13 +2,50 @@
 
 An unofficial, local Windows command-line utility for using Proton Mail Bridge through standard IMAP and SMTP. It is designed for scoped personal-mail and assistant workflows without exposing the Bridge service to the network. No Python packages or remote server are required. Not affiliated with Proton.
 
-## Windows installer preview (0.1.0)
+## Install on Windows
 
-Once the release is published, the installer will provide a per-user command named
-`proton-bridge-adapter`. It installs only the adapter and its documentation,
-not account settings. A WinGet manifest draft declares Python 3.13, PowerShell 7
-and Proton Mail Bridge as dependencies; the direct installer requires them
-separately. WinGet submission and catalog availability are not yet complete.
+[Download v0.1.0 (Windows x64 preview)](https://github.com/TinkerBlazed/proton-bridge-adapter/releases/tag/v0.1.0).
+The per-user installer registers the `proton-bridge-adapter` command on PATH.
+WinGet catalog submission is on hold; the commands below download the published
+GitHub release instead of requesting a package from WinGet.
+
+### Smart install command (recommended)
+
+Paste this single PowerShell command into a regular Windows terminal. It downloads
+the version-pinned bootstrap script, checks its SHA-256 before running it, and
+then checks for Python 3.13, PowerShell 7, and Proton Mail Bridge. It offers to
+install only missing dependencies from the official WinGet community source,
+detects an existing adapter installation, and refuses to downgrade a newer
+version. It asks before downloading and launching the interactive installer
+and verifies the installer hash and installed CLI version.
+
+```powershell
+$p=Join-Path $env:TEMP ('ProtonBridgeAdapter-'+[guid]::NewGuid().ToString('N')+'.ps1'); Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/TinkerBlazed/proton-bridge-adapter/bebac6e3755946f4dbb8414e4329f7578f396cf4/Install-ProtonBridgeAdapter.ps1' -OutFile $p -ErrorAction Stop; if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne '489DDE4F3BB3EDCD8A4DE0124B5932AA11D9D6A333141CD0B1BD0CCF657F561F'){throw 'Bootstrap checksum mismatch'}; & $p
+```
+
+[Review the pinned script](https://github.com/TinkerBlazed/proton-bridge-adapter/blob/bebac6e3755946f4dbb8414e4329f7578f396cf4/Install-ProtonBridgeAdapter.ps1)
+before running it. Change the last part to `& $p -CheckOnly` for a read-only
+dependency check, or `& $p -Repair` to deliberately reinstall the same version.
+This command does not change your execution policy, configure Bridge, read mail,
+or overwrite existing enrollment. If WinGet is missing, or PowerShell policy
+blocks the unsigned script, use the direct command below and install the
+prerequisites manually. Do not disable security controls.
+
+### Direct installer command
+
+For systems that already have the three prerequisites, paste this command into
+PowerShell. It downloads the versioned installer, verifies its exact SHA-256
+checksum and opens the installer normally.
+
+```powershell
+$p=Join-Path $env:TEMP ('ProtonBridgeAdapter-'+[guid]::NewGuid().ToString('N')+'.exe'); Invoke-WebRequest -UseBasicParsing 'https://github.com/TinkerBlazed/proton-bridge-adapter/releases/download/v0.1.0/Proton-Bridge-Adapter-0.1.0-win-x64-setup.exe' -OutFile $p -ErrorAction Stop; if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne 'DBC2B370D63EFEF8209773FFF8CA67963CA2904F7FA4450678F6FC8BDCBA94B5'){throw 'Installer checksum mismatch'}; Start-Process -FilePath $p -Wait
+```
+
+The release is unsigned and remains a developer preview. The installer never
+accesses your mailbox. On an already prepared system you can simply download
+the installer from the release page instead.
+
+### First-time configuration
 
 Open a new terminal after installation:
 
