@@ -1,5 +1,5 @@
 """Local, credential-safe Proton Mail Bridge adapter. No remote listener."""
-import argparse, ctypes, datetime, email, hashlib, hmac, imaplib, json, os, re, smtplib, ssl, subprocess, sys
+import argparse, ctypes, datetime, email, getpass, hashlib, hmac, imaplib, json, os, re, smtplib, ssl, subprocess, sys, uuid, warnings
 from ctypes import wintypes
 from email import policy
 from email.message import EmailMessage
@@ -29,6 +29,63 @@ def credentials():
     finally:
         ctypes.memset(out.pbData,0,out.cbData);kernel.LocalFree(out.pbData)
 
+def protect_credentials(secret):
+    """Encrypt the JSON bytes using DPAPI CurrentUser with no UI."""
+    raw=bytearray(json.dumps(secret,separators=(",",":")).encode("utf-8"))
+    buf=(ctypes.c_ubyte*len(raw)).from_buffer(raw)
+    source=Blob(len(raw),buf); out=Blob()
+    crypt=ctypes.WinDLL("crypt32",use_last_error=True)
+    crypt.CryptProtectData.argtypes=[ctypes.POINTER(Blob),ctypes.c_wchar_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,wintypes.DWORD,ctypes.POINTER(Blob)]
+    crypt.CryptProtectData.restype=wintypes.BOOL
+    kernel=ctypes.WinDLL("kernel32")
+    kernel.LocalFree.argtypes=[ctypes.c_void_p];kernel.LocalFree.restype=ctypes.c_void_p
+    try:
+        if not crypt.CryptProtectData(ctypes.byref(source),None,None,None,None,1,ctypes.byref(out)):
+            raise RuntimeError("Cannot encrypt Bridge mailbox credentials.")
+        return ctypes.string_at(out.pbData,out.cbData)
+    finally:
+        ctypes.memset(buf,0,len(raw))
+        if out.pbData:kernel.LocalFree(out.pbData)
+
+
+def setup(args):
+    # Setup is explicit and never replaces an existing enrollment.
+    global STATE,CONFIG,CREDS
+    target=STATE
+    if target.exists():raise RuntimeError("Existing local enrollment; refusing to overwrite it.")
+    if args.imap_port==args.smtp_port:raise ValueError("IMAP and SMTP ports must differ.")
+    c={"host":HOST,"tls":"STARTTLS","imap_port":args.imap_port,"smtp_port":args.smtp_port}
+    validate_listeners(c)
+    if not sys.stdin.isatty():raise RuntimeError("Interactive terminal required for credential enrollment.")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error",getpass.GetPassWarning)
+        iu=input("IMAP username from Bridge mailbox details: ").strip()
+        ip=getpass.getpass("IMAP Bridge-generated password (not account password): ")
+        su=input("SMTP username (Enter to use IMAP username): ").strip() or iu
+        same=input("Use the same Bridge password for SMTP? [Y/n]: ").strip().casefold()
+        sp=getpass.getpass("SMTP Bridge-generated password: ") if same in ("n","no") else ip
+    if "@" not in iu or "@" not in su or not ip or not sp:raise ValueError("Missing or invalid Bridge mailbox credentials.")
+    encrypted=protect_credentials({"imap":{"username":iu,"password":ip},"smtp":{"username":su,"password":sp}})
+    del ip,sp
+    target.parent.mkdir(parents=True,exist_ok=True)
+    temporary=target.parent/(target.name+"-enrollment-"+uuid.uuid4().hex)
+    temporary.mkdir()
+    old=(STATE,CONFIG,CREDS)
+    try:
+        STATE=temporary;CONFIG=temporary/"connection.json";CREDS=temporary/"credentials.dpapi"
+        CREDS.write_bytes(encrypted)
+        CONFIG.write_text(json.dumps(c),encoding="utf-8")
+        enroll()
+        status()
+        if target.exists():raise RuntimeError("State appeared during setup; refusing to overwrite.")
+        # On Windows os.rename fails if the destination already exists.
+        os.rename(temporary,target)
+        print("Setup complete. Verified both logins without reading or sending messages.")
+    finally:
+        STATE,CONFIG,CREDS=old
+        if temporary.exists():
+            print("An incomplete encrypted enrollment remains locally; inspect before retrying. Existing state was not replaced.",file=sys.stderr)
+
 def config():
     c=json.loads(CONFIG.read_text())
     if c["host"]!=HOST or c["tls"]!="STARTTLS" or any(not isinstance(c[k],int) or not 1<=c[k]<=65535 for k in ("imap_port","smtp_port")):
@@ -40,7 +97,7 @@ def validate_listeners(c):
     ps=f"""$ErrorActionPreference='Stop';$p=Get-Process bridge | Select-Object -First 1;if(-not $p){{exit 1}}
 $s=Get-AuthenticodeSignature -LiteralPath $p.Path;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'CN=Proton AG'){{exit 2}}
 foreach($port in {c['imap_port']},{c['smtp_port']}){{$l=@(Get-NetTCPConnection -State Listen -LocalPort $port);if($l.Count -ne 1 -or $l[0].LocalAddress -ne '127.0.0.1' -or $l[0].OwningProcess -ne $p.Id){{exit 3}}}}"""
-    subprocess.run(["pwsh.exe","-NoProfile","-NonInteractive","-Command",ps],check=True,capture_output=True,timeout=30)
+    subprocess.run([os.environ.get("PROTON_BRIDGE_ADAPTER_PWSH", "pwsh.exe"),"-NoProfile","-NonInteractive","-Command",ps],check=True,capture_output=True,timeout=30)
 
 def negotiate(proto,c,context):
     if proto=="imap":
@@ -195,11 +252,13 @@ def main():
     p=argparse.ArgumentParser(description="Local Proton Bridge; TLS pin and Windows user-encrypted credentials.")
     sub=p.add_subparsers(dest="cmd",required=True)
     sub.add_parser("enroll-certificates");sub.add_parser("status");sub.add_parser("folders")
+    st=sub.add_parser("setup");st.add_argument("--imap-port",type=bounded_int(1,65535),required=True);st.add_argument("--smtp-port",type=bounded_int(1,65535),required=True)
     s=sub.add_parser("search");s.add_argument("--mailbox",default="INBOX");s.add_argument("--sender");s.add_argument("--subject");s.add_argument("--since");s.add_argument("--limit",type=bounded_int(1,50),default=10)
     r=sub.add_parser("read");r.add_argument("--mailbox",default="INBOX");r.add_argument("--uid",type=bounded_int(1,4294967295),required=True);r.add_argument("--max-chars",type=bounded_int(100,20000),default=12000)
     a=sub.add_parser("send-approved");a.add_argument("--draft",required=True);a.add_argument("--confirm-to",action="append",required=True);a.add_argument("--confirm-subject",required=True);a.add_argument("--approved-sha256",required=True)
     args=p.parse_args()
-    if args.cmd=="enroll-certificates":enroll()
+    if args.cmd=="setup":setup(args)
+    elif args.cmd=="enroll-certificates":enroll()
     elif args.cmd=="status":status()
     elif args.cmd=="folders":folders()
     elif args.cmd=="search":search(args)

@@ -2,6 +2,29 @@
 
 An unofficial, local Windows command-line utility for using Proton Mail Bridge through standard IMAP and SMTP. It is designed for scoped personal-mail and assistant workflows without exposing the Bridge service to the network. No Python packages or remote server are required. Not affiliated with Proton.
 
+## Windows installer preview (0.1.0)
+
+Once the release is published, the installer will provide a per-user command named
+`proton-bridge-adapter`. It installs only the adapter and its documentation,
+not account settings. A WinGet manifest draft declares Python 3.13, PowerShell 7
+and Proton Mail Bridge as dependencies; the direct installer requires them
+separately. WinGet submission and catalog availability are not yet complete.
+
+Open a new terminal after installation:
+
+    proton-bridge-adapter --version
+    proton-bridge-adapter --help
+    proton-bridge-adapter setup --imap-port 1143 --smtp-port 1025
+    proton-bridge-adapter status
+    proton-bridge-adapter search --help
+
+The ports above are examples; use the actual ports from Bridge. Setup prompts
+for the Bridge-generated credentials in the terminal and refuses to replace
+an existing enrollment. The installer and uninstaller never connect to a
+mailbox. Uninstall removes the adapter and its own PATH entry but preserves
+local DPAPI-encrypted enrollment for future reinstall. The original source
+installation instructions below remain supported.
+
 ## Requirements
 
 - Windows with Proton Mail Bridge installed, signed in to an eligible account, and displaying its own mailbox details.

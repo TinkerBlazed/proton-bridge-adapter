@@ -11,3 +11,5 @@ connection.json
 credentials*
 draft*.json
 *.log
+
+dist/
